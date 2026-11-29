@@ -93,15 +93,17 @@ el.innerHTML='<h2>🧠 텔레파시 실험실</h2><p class="subtitle">6라운드
 }
 function localStart(){
 const raw=document.getElementById("names").value.split(",").map(x=>x.trim().slice(0,16)).filter(Boolean);
+if(new Set(raw).size!==raw.length){msg("참가자 이름을 서로 다르게 입력해 주세요.");return}
 if(raw.length<2||raw.length>MAX_PLAYERS){msg("참가자 이름을 2~6개 입력해 줘.");return}
-local={players:raw,round:1,turn:0,answers:{},phase:"answer",seed:rand(QUESTIONS.length),score:0,streak:0,roundPoints:0};
+local={players:raw,round:1,turn:0,answers:{},phase:"handoff",seed:rand(QUESTIONS.length),score:0,streak:0,roundPoints:0};
 mode="local";msg("");renderLocal()
 }
 function renderLocal(){
 const l=local,q=question(l.seed,l.round);
+if(l.phase==="handoff"){el.innerHTML=stats(l.round,l.score,l.streak)+'<h2>'+safe(l.players[l.turn])+'의 차례</h2><p>기기를 넘긴 뒤 준비되면 눌러 주세요.</p><button class="wide" data-act="localReady">준비 완료</button>';return;}
 if(l.phase==="answer"){
 const current=l.players[l.turn];
-el.innerHTML='<div class="badges"><span class="tag">📱 한 기기 파티</span><span class="tag">서로 답을 보지 마세요!</span></div>'+stats(l.round,l.score,l.streak)+'<p class="subtitle">'+safe(l.players.join(" · "))+'</p><h2>🎯 '+safe(current)+'의 차례</h2><p class="big">'+safe(q[0])+'</p>'+options(q)+'<p class="subtitle" style="margin-top:15px">답을 누르면 자동으로 다음 사람 차례로 넘어가요.</p>';
+el.innerHTML='<div class="badges"><span class="tag">📱 한 기기 파티</span><span class="tag">서로 답을 보지 마세요!</span></div>'+stats(l.round,l.score,l.streak)+'<p class="subtitle">'+safe(l.players.join(" · "))+'</p><h2>🎯 '+safe(current)+'의 차례</h2><p class="big">'+safe(q[0])+'</p>'+options(q)+'<p class="subtitle" style="margin-top:15px">답을 누르면 다음 사람에게 기기를 넘기는 화면이 나와요.</p>';
 }else if(l.phase==="reveal") {
 el.innerHTML=results(q,l.players.map((name,i)=>({name,choice:l.answers[i]})),l.players.length,l.roundPoints,l.streak,l.round,l.score) + '<button class="wide" data-act="localNext">'+(l.round===MAX_ROUNDS?"최종 결과 보기":"다음 라운드 →")+'</button>';
 }else if(l.phase==="end"){
@@ -116,7 +118,7 @@ return '<div class="badges"><span class="tag">결과 공개</span><span class="t
 function localNext(){
 if(local.phase!=="reveal")return;
 if(local.round===MAX_ROUNDS){local.phase="end";saveBest(local.score)}
-else{local.round++;local.turn=0;local.answers={};local.phase="answer"}
+else{local.round++;local.turn=0;local.answers={};local.phase="handoff"}
 renderLocal()
 }
 function saveBest(score){try{const prev=Number(localStorage.getItem("fw-sync-best")||0);if(score>prev)localStorage.setItem("fw-sync-best",String(score))}catch{}}
@@ -227,10 +229,11 @@ const a=b.dataset.act;
 if(a==="home"){home();return}
 if(a==="localStart"){localStart();return}
 if(a==="localRestart"){localStartFromSaved();return}
+if(a==="localReady"&&mode==="local"&&local?.phase==="handoff"){local.phase="answer";renderLocal();return;}
 if(a==="localNext"){localNext();return}
-if(a==="vote"){const n=Number(b.dataset.choice);if(mode==="local"&&local?.phase==="answer"){local.answers[local.turn]=n;local.turn++;if(local.turn===local.players.length){const m=calc(Object.values(local.answers),local.players.length);local.roundPoints=m.points;local.score+=m.points;local.streak=m.perfect?local.streak+1:0;local.phase="reveal"}renderLocal()}else if(mode==="online")await onlineAct("vote",n);return}
-if(a==="create"){await createOnline();return}
-if(a==="join"){await joinOnline();return}
+if(a==="vote"){const n=Number(b.dataset.choice);if(!Number.isInteger(n)||n<0||n>3)return;if(mode==="local"&&local?.phase==="answer"){local.answers[local.turn]=n;local.turn++;if(local.turn===local.players.length){const m=calc(Object.values(local.answers),local.players.length);local.roundPoints=m.points;local.score+=m.points;local.streak=m.perfect?local.streak+1:0;local.phase="reveal"}else{local.phase="handoff"}renderLocal()}else if(mode==="online")await onlineAct("vote",n);return}
+if(a==="create"){b.disabled=true;try{await createOnline()}finally{b.disabled=false}return}
+if(a==="join"){b.disabled=true;try{await joinOnline()}finally{b.disabled=false}return}
 if(a==="leave"){await leave();return}
 if(a==="copyLink"){try{await navigator.clipboard.writeText(codeUrl(roomCode));msg("초대 링크를 복사했어! 친구에게 보내 줘.")}catch{msg("위에 표시된 초대 링크를 길게 눌러 복사해 줘.")}return}
 if(["start","reveal","next","restart"].includes(a)){await onlineAct(a);return}
