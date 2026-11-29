@@ -164,7 +164,7 @@ subscribeRoom();mode="online";msg("");history.replaceState(null,"",location.path
 }
 function subscribeRoom(){
 if(offRoom){offRoom();offRoom=null}mode="online";
-offRoom=onValueFn(refFn(db,roomPath()),snap=>{online=snap.val();if(!online){msg("방이 종료되었어요");home();return}renderOnline()},err=>msg("실시간 연결 실패: "+(err.code||"권한 오류")+". Firebase 규칙을 확인해 주세요."))
+offRoom=onValueFn(refFn(db,roomPath()),snap=>{online=snap.val();if(!online){home();msg("방이 종료되었어요");return}renderOnline()},err=>msg("실시간 연결 실패: "+(err.code||"권한 오류")+". Firebase 규칙을 확인해 주세요."))
 }
 function members(){return Object.entries(online?.players||{}).map(([id,p])=>({id,name:p.name||"게스트"}))}
 function currentAnswers(){
@@ -203,7 +203,7 @@ if(!host)return;
 if(action==="start"&&s.phase==="lobby"&&people.length>=2)await stateTo({phase:"answer",round:1,score:0,streak:0,updatedAt:Date.now(),roundPoints:0});
 if(action==="reveal"&&s.phase==="answer"){
 const m=calc(votes.map(x=>x.choice).filter(Number.isInteger),people.length);
-if(m.most===0)return;
+
 if(votes.filter(x=>Number.isInteger(x.choice)).length<people.length&&Date.now()-s.updatedAt<40000)return;
 await stateTo({phase:"reveal",round:s.round,score:s.score+m.points,streak:m.perfect?s.streak+1:0,updatedAt:Date.now(),roundPoints:m.points})
 }
@@ -223,22 +223,22 @@ if(mode==="online"&&online&&uid&&db){
 }
 if(offRoom){offRoom();offRoom=null}online=null;roomCode="";history.replaceState(null,"",location.pathname);home()
 }
+let pending=false;
 document.addEventListener("click",async e=>{
-const b=e.target.closest("button[data-act]");if(!b||b.disabled)return;
+const b=e.target.closest("button[data-act]");if(!b||b.disabled||pending)return;
 const a=b.dataset.act;
 if(a==="home"){home();return}
 if(a==="localStart"){localStart();return}
 if(a==="localRestart"){localStartFromSaved();return}
 if(a==="localReady"&&mode==="local"&&local?.phase==="handoff"){local.phase="answer";renderLocal();return;}
 if(a==="localNext"){localNext();return}
-if(a==="vote"){const n=Number(b.dataset.choice);if(!Number.isInteger(n)||n<0||n>3)return;if(mode==="local"&&local?.phase==="answer"){local.answers[local.turn]=n;local.turn++;if(local.turn===local.players.length){const m=calc(Object.values(local.answers),local.players.length);local.roundPoints=m.points;local.score+=m.points;local.streak=m.perfect?local.streak+1:0;local.phase="reveal"}else{local.phase="handoff"}renderLocal()}else if(mode==="online")await onlineAct("vote",n);return}
-if(a==="create"){b.disabled=true;try{await createOnline()}finally{b.disabled=false}return}
-if(a==="join"){b.disabled=true;try{await joinOnline()}finally{b.disabled=false}return}
-if(a==="leave"){await leave();return}
+if(a==="vote"){const n=Number(b.dataset.choice);if(!Number.isInteger(n)||n<0||n>3)return;if(mode==="local"&&local?.phase==="answer"){local.answers[local.turn]=n;local.turn++;if(local.turn===local.players.length){const m=calc(Object.values(local.answers),local.players.length);local.roundPoints=m.points;local.score+=m.points;local.streak=m.perfect?local.streak+1:0;local.phase="reveal"}else{local.phase="handoff"}renderLocal()}else if(mode==="online"){pending=true;try{await onlineAct("vote",n)}finally{pending=false}}return}
+if(a==="create"||a==="join"){pending=true;b.disabled=true;try{await (a==="create"?createOnline():joinOnline())}finally{pending=false;b.disabled=false}return}
+if(a==="leave"){pending=true;try{await leave()}finally{pending=false}return}
 if(a==="copyLink"){try{await navigator.clipboard.writeText(codeUrl(roomCode));msg("초대 링크를 복사했어! 친구에게 보내 줘.")}catch{msg("위에 표시된 초대 링크를 길게 눌러 복사해 줘.")}return}
-if(["start","reveal","next","restart"].includes(a)){await onlineAct(a);return}
+if(["start","reveal","next","restart"].includes(a)){pending=true;try{await onlineAct(a)}finally{pending=false}return}
 });
-function localStartFromSaved(){if(!local)return;local={...local,round:1,turn:0,answers:{},phase:"answer",seed:rand(QUESTIONS.length),score:0,streak:0,roundPoints:0};renderLocal()}
+function localStartFromSaved(){if(!local)return;local={...local,round:1,turn:0,answers:{},phase:"handoff",seed:rand(QUESTIONS.length),score:0,streak:0,roundPoints:0};renderLocal()}
 setInterval(()=>{if(mode==="online"&&online?.state?.phase==="answer")renderOnline()},6000);
 home();
 </script>
