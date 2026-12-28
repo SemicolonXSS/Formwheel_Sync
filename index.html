@@ -173,7 +173,8 @@ try{const user=await initFirebase();uid=user.uid;roomCode=code;
 const snap=await getFn(refFn(db,roomPath()));if(!snap.exists())throw new Error("이 방을 찾지 못했어요");
 const r=snap.val();if(r.state?.phase!=="lobby"&&!r.players?.[uid])throw new Error("이미 시작된 게임이에요");
 if(Object.keys(r.players||{}).length>=MAX_PLAYERS&&!r.players?.[uid])throw new Error("최대 6명까지 참가할 수 있어요");
-await setFn(refFn(db,roomPath("players/"+uid)),{name,joinedAt:Date.now()});
+// Existing members may resume an active game without attempting a forbidden lobby-only profile write.
+if(!r.players?.[uid]||r.state?.phase==="lobby")await setFn(refFn(db,roomPath("players/"+uid)),{name,joinedAt:r.players?.[uid]?.joinedAt||Date.now()});
 subscribeRoom();mode="online";msg("");history.replaceState(null,"",location.pathname+"?room="+code)
 }catch(e){msg("참가 실패: "+(e.code||e.message||"연결 오류"))}
 }
