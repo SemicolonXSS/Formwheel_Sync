@@ -108,6 +108,17 @@ const MAX_ROUNDS=6,MAX_PLAYERS=6,CHARS="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const el=document.getElementById("screen"),notice=document.getElementById("notice");
 const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const codeUrl=c=>location.origin+location.pathname+"?room="+encodeURIComponent(c);
+// FORM GROUP uses the same private V2 room; native shared links remain unchanged.
+const groupLaunchParams=new URLSearchParams(location.search);
+const groupLaunch=!!groupLaunchParams.get("fwGroupGuest")&&["host","guest"].includes(groupLaunchParams.get("fwGroupSide"));
+const groupQueryKeys=["fwGroupGuest","fwGroupHost","fwGroupSide","fwGroupAuto","fwGroupStart","fwGroupRoom"];
+function setRoomUrl(code=""){
+ const params=new URLSearchParams();
+ if(groupLaunch)for(const key of groupQueryKeys){const value=groupLaunchParams.get(key);if(value!==null)params.set(key,value)}
+ if(code)params.set("room",code);
+ const query=params.toString();
+ history.replaceState(null,"",location.pathname+(query?"?"+query:""));
+}
 let timestampFn=null,serverOffset=0;
 const serverNow=()=>Date.now()+serverOffset;
 let mode="home",local=null,online=null,roomCode="",uid="",db=null,refFn=null,getFn=null,setFn=null,updateFn=null,onValueFn=null,offRoom=null,auth=null;
@@ -180,7 +191,7 @@ try{const user=await initFirebase();uid=user.uid;let code=randomCode();let path=
 let available=false;for(let i=0;i<4;i++){const snap=await getFn(refFn(db,path+"/public"));if(!snap.exists()){available=true;break}code=randomCode();path="syncRoomsV2/"+code}if(!available)throw new Error("빈 방 코드를 찾지 못했어요. 다시 시도해 주세요.")
 roomCode=code;
 await setFn(refFn(db,roomPath()),{public:{hostUid:uid,seed:rand(QUESTIONS.length),createdAt:timestampFn(),players:{[uid]:{name,joinedAt:Date.now()}},state:{phase:"lobby",round:0,updatedAt:timestampFn()}}});
-subscribeRoom();mode="online";msg("");history.replaceState(null,"",location.pathname+"?room="+code)
+subscribeRoom();mode="online";msg("");setRoomUrl(code)
 }catch(e){msg("방 생성 실패: "+(e.code||e.message||"연결 오류")+". 비공개 V2 연결이 아직 준비되지 않았다면 한 기기 파티를 이용해 주세요. 기존 공개 방식으로 자동 전환하지 않습니다.")}
 }
 async function joinOnline(){
@@ -193,7 +204,7 @@ const r=snap.val();if(r.state?.phase!=="lobby"&&!r.players?.[uid])throw new Erro
 if(Object.keys(r.players||{}).length>=MAX_PLAYERS&&!r.players?.[uid])throw new Error("최대 6명까지 참가할 수 있어요");
 // Existing members may resume an active game without attempting a forbidden lobby-only profile write.
 if(!r.players?.[uid]||r.state?.phase==="lobby")await setFn(refFn(db,roomPath("public/players/"+uid)),{name,joinedAt:r.players?.[uid]?.joinedAt||Date.now()});
-subscribeRoom();mode="online";msg("");history.replaceState(null,"",location.pathname+"?room="+code)
+subscribeRoom();mode="online";msg("");setRoomUrl(code)
 }catch(e){msg("참가 실패: "+(e.code||e.message||"연결 오류")+". V2 연결을 확인하거나 한 기기 파티를 이용해 주세요.")}
 }
 function subscribeRoom(){
@@ -258,7 +269,7 @@ await stateTo({phase:"reveal",round:s.round})
 }
 if(action==="next"&&s.phase==="reveal")await stateTo(s.round===MAX_ROUNDS?{...s,phase:"end",updatedAt:Date.now()}:{phase:"answer",round:s.round+1,score:s.score,streak:s.streak,updatedAt:Date.now(),roundPoints:0});
 if(action==="restart"&&s.phase==="end"){
- if(offRoom){offRoom();offRoom=null}online=null;roomCode="";history.replaceState(null,"",location.pathname);home();msg("새 게임은 새 비공개 방을 만들어 주세요. 이전 방은 그대로 유지됩니다.");
+ if(offRoom){offRoom();offRoom=null}online=null;roomCode="";setRoomUrl();home();msg("새 게임은 새 비공개 방을 만들어 주세요. 이전 방은 그대로 유지됩니다.");
 }
 }catch(e){msg("작업 실패: "+(e.code||e.message||"연결 오류"))}
 }
@@ -269,7 +280,7 @@ if(mode==="online"&&online&&uid&&db){
  try{if(isHost||online.state.phase==="lobby")await setFn(refFn(db,isHost?roomPath():roomPath("public/players/"+uid)),null)}
  catch(e){msg("퇴장 처리 실패: "+(e.code||e.message||"연결 오류"));return}
 }
-if(offRoom){offRoom();offRoom=null}online=null;roomCode="";history.replaceState(null,"",location.pathname);home()
+if(offRoom){offRoom();offRoom=null}online=null;roomCode="";setRoomUrl();home()
 }
 let pending=false;
 document.addEventListener("click",async e=>{
@@ -289,6 +300,38 @@ if(["start","reveal","next","restart"].includes(a)){pending=true;try{await onlin
 function localStartFromSaved(){if(!local)return;local={...local,round:1,turn:0,answers:{},phase:"handoff",seed:rand(QUESTIONS.length),score:0,streak:0,roundPoints:0};renderLocal()}
 setInterval(()=>{if(mode==="online"&&online?.state?.phase==="answer")renderOnline()},6000);
 home();
+if(groupLaunch){
+ const activeGroupCode=()=>mode==="online"&&online?.players?.[uid]&&/^[A-HJ-NP-Z2-9]{6}$/.test(roomCode)?roomCode:null;
+ const groupReady=()=>!pending&&(mode==="home"||!!activeGroupCode());
+ async function useNativeGroupEntry(code=""){
+  if(pending||mode!=="home")throw new Error("SYNC 대기실에서 다시 시도해 주세요.");
+  if(code&&!/^[A-HJ-NP-Z2-9]{6}$/.test(code))throw new Error("SYNC 방 코드를 확인해 주세요.");
+  const name=document.getElementById("nickname"),field=document.getElementById("joinCode");
+  if(!name||!field)throw new Error("SYNC 참가 화면을 불러오지 못했어요.");
+  if(!name.value.trim())name.value=groupLaunchParams.get("fwGroupSide")==="host"?"그룹 방장":"그룹 참가자";
+  if(code)field.value=code;
+  pending=true;
+  try{
+   await (code?joinOnline():createOnline());
+   if(mode!=="online")throw new Error("SYNC의 기존 온라인 방 연결에 실패했어요.");
+  }finally{pending=false}
+ }
+ window.FormwheelSyncGroup=Object.freeze({
+  isReady:groupReady,
+  activeCode:activeGroupCode,
+  createRoom:()=>useNativeGroupEntry(),
+  joinRoom:code=>useNativeGroupEntry(code),
+  // Group navigation detaches this screen without deleting a room other players may still use.
+  // The normal "나가기" button keeps its existing host confirmation/removal behavior.
+  leaveRoom:async()=>{
+   if(pending)throw new Error("SYNC 방 연결 중에는 이동할 수 없어요.");
+   if(!activeGroupCode())return;
+   if(offRoom){offRoom();offRoom=null}
+   online=null;roomCode="";setRoomUrl();home();
+  }
+ });
+ void import("https://semicolonxss.github.io/Formwheel/shared/group-beta.js?v=20261230-group07").catch(()=>{if(mode==="home")msg("그룹 연결을 불러오지 못했어요. 기존 온라인 버튼으로 참여할 수 있어요.")});
+}
 </script>
 
 <style id="secol-share-style">#secol-share-link{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));z-index:8000;border:1px solid #aab3c4;border-radius:999px;padding:9px 13px;background:#fff;color:#172033;font:600 13px system-ui;box-shadow:0 2px 10px #0002;cursor:pointer}#secol-share-link:focus-visible{outline:3px solid #e87920;outline-offset:3px}#secol-share-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}</style>
